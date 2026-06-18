@@ -1,0 +1,432 @@
+[问题描述]
+
+智能问答是一项学术界和工业界都备受关注的新兴技术，已广泛应用于代码理解、文档理解、智能医疗等领域。智能问答的核心是检索问题（query）的相关语料，再由大型语言模型LLM理解相关语料，最后输出人类友好的答案。显然，如何检索问题相关的语料是关键。
+
+以下是一个基于向量相似性的简单检索算法的实现描述。
+
+ 1. 文档预处理
+
+将输入的文档进行以下处理，形成一个语句集合：
+
+分句：以英文句号'.'、问号'?'、感叹号'!'或换行符'\n'作为分割符，将文档分割成独立的语句(含分割符)。
+
+分词与清洗：对每条语句，执行分词操作，依据为空白符（通过库函数 isspace() 判定，需包含头文件<ctype.h>）和标点符号（通过库函数 ispunct() 判定）。特别说明：单引号'\'’虽被 ispunct() 函数判定为标点符号，但不纳入分词分隔符范围，包含单引号的字符串（如 "don’t"）需作为一个完整分词保留，而非拆分为 "don" 和 "t"。
+
+统一小写：将所有字母转换为小写，以确保单词在不同大小写情况下被统一处理。
+
+去除停用词：过滤掉在 stopList.txt 中出现的停用词（如 "the", "is", "at", "which" 等），这些词语义贡献较低。stopList.txt 中的停用词按字典序升序排列，每行一个单词。
+
+2. 语句向量化
+
+将预处理后的自然语言语句转化为数值向量。本任务采用一种混合向量化方法，同时捕捉语句的语义内容和形态结构。每个语句的最终向量是语义子向量和结构子向量的拼接。
+
+ 2.1 语义子向量（基于全局词典）
+
+此部分用于捕捉语句的核心含义。
+
+构建全局词典：
+
+遍历整个语料库中预处理后的所有单词（停用词除外）。
+
+按照单词首次出现的顺序，为每个不重复的单词分配一个唯一的整数索引（从0开始），形成全局词典。
+
+ 生成语义向量：
+
+使用 TF (词频) 模型，向量长度为全局词典的大小 N_dict。向量在第 i 维的值是全局词典中对应单词在当前语句中出现的次数。
+
+ 2.2 结构子向量（基于形态特征）
+
+此部分捕捉语句的统计风格和结构属性，与词汇具体含义无关。
+
+结构部分向量是一个 7维的密集向量，每个维度计算如下：
+
+平均单词长度：语句中所有有效单词的平均字符数（停用词除外）。
+
+单词长度方差：语句中所有有效单词长度的总体样本方差，反映单词长度的变化程度。计算方式如下：
+
+令n个单词组成的集合为,这些单词的平均长度为,则样本方差的计算公式为
+
+
+
+句长：语句中的有效单词总数。
+
+平均元音比例：对每个有效单词，计算其元音字母（a, e, i, o, u）数量占该单词长度的比例，再对所有有效单词求平均值。
+
+标点符号密度：原始语句中，标点符号数量与有效总字符数的比例（标点符号由ispunct()判断）。有效总字符不包括空白字符（使用isspace函数判断）。
+
+大写字母密度：原始语句中，大写字母数量与有效总字符数的比例。
+
+数字字符密度：原始语句中，数字字符（0-9）数量与有效总字符数的比例。
+
+注：原始语句，即第1步分句后形成的独立语句。
+
+ 2.3 向量归一化
+
+归一化：在进行相似性计算前，必须将待计算的两个语句的两个子向量分别进行归一化。
+
+语义子向量：采用L2归一法，其核心思想是将一个非零向量转化为单位向量（长度为1），而方向保持不变。转换方法是将向量的每个分量除以该向量的L2范数，即欧几里得长度。
+
+数学定义：
+
+对于一个d维向量，其L2范数为：
+
+
+
+L2归一化后的向量为：
+
+
+
+结构子向量：使用 Min-Max 归一化，将所有维度缩放到 [0, 1] 区间。
+
+对任一语句结构子向量, 若Min-Max 归一化会把每个分量缩放到一个给定的区间 [a,b], 通常是[0,1]。
+
+公式为：
+
+
+
+其中：
+
+l Min(x)是该向量所有分量中的最小值
+
+l Max(x)是该向量所有分量中的最大值
+
+l 是归一化后的第i个分量
+
+ 
+
+3. 相似性匹配
+
+当接收到一个用户问题（query）时，通过以下步骤找到语料库中最相关的语句：
+
+ 问题query向量化：对query执行与文档完全相同的预处理和向量化流程，使用同一个全局词典和结构特征计算方法，分别生成语义子向量和结构子向量。注：此处的全局词典是第2步中针对给定语料语句创建的词典。无需针对用户问题更新全局词典。
+
+ 双路相似度计算：
+
+语义相似度计算：使用余弦相似度计算问题query的语义子向量与文档中每个语句语义子向量之间的相似性得分。
+
+
+
+此处，q表示问题query； 表示文档中的第i个语句；是query的语义子向量；是语句的语义子向量；是二者的语义相似度得分
+
+结构相似度计算：使用余弦相似度计算查询结构子向量与每个文档语句结构子向量之间的相似性得分 。
+
+混合相似度融合：将两个相似度得分按权重融合，得到最终的混合相似度得分：
+
+, 其中为语义相似度权重系数，取值范围为 [0, 1]，用于平衡语义和结构特征的重要性。通过标准输入给定。
+
+ 检索Top-K结果：
+
+根据计算出的混合相似度得分 Shybrid，对语料库中的所有语句进行降序排序。最终返回相似度最高的 K 个语句作为与用户问题最相关的语料。
+
+若两条语句的相似度相同，则按照语句在文本中出现的顺序进行排序，遵循先出现先输出的原则。
+
+
+
+【输入形式】
+
+第一行输入查询语句；
+
+第二行输入语义向量权重系数；
+
+第三行输入需要返回的语句数量K。
+
+检索语料从文档document.txt中读入，停用词从文档stopList.txt中读入（“课程信息”->"教学资料“下载，停用词按字典序排列）。
+
+
+
+【输出形式】
+
+输出共K行，每行一个语句，严格按照指定顺序依次输出。
+
+
+
+【样例输入】
+
+document.txt中内容为：
+
+Code generation models can translate natural language to source code. These models are often based on large language models like GPT. Evaluating the robustness of code generation is important for reliability. Robustness refers to the ability to handle small changes in input. Perturbations can be applied to the input prompts to test robustness. Common perturbations include typos, paraphrasing, and changes in formatting. The pass@k metric measures the success rate of generated code. Another metric is the robustness pass@k which considers worst-case performance. Fine-tuning with augmented data can improve model robustness. Future work should focus on better evaluation benchmarks.
+
+通过标准IO依次输入查询语句，语义向量权重系统及需要返回的语句数量：
+
+How can we evaluate or test the robustness of code generation models?
+
+0.6
+
+3
+
+【样例输出】
+
+Evaluating the robustness of code generation is important for reliability.
+
+Code generation models can translate natural language to source code.
+
+Perturbations can be applied to the input prompts to test robustness.
+
+
+【样例说明】
+
+通过对document.txt中内容及query向量化，计算融合相似度得到，输出得分最高的三个语句，如样例输出所示。
+
+
+构建全局词典的结果 (共 43 个词) 如下，此处按照单词的出现顺序进行编号，去除了停用词。注意在查询语句中存在而在document.txt中不存在的单词，不需要加入全局词典中。
+
+0: code
+
+1: generation
+
+2: models
+
+3: translate
+
+4: natural
+
+5: language
+
+6: source
+
+7: based
+
+8: gpt
+
+9: evaluating
+
+10: robustness
+
+11: reliability
+
+12: refers
+
+13: ability
+
+14: handle
+
+15: input
+
+16: perturbations
+
+17: applied
+
+18: prompts
+
+19: test
+
+20: common
+
+21: typos
+
+22: paraphrasing
+
+23: formatting
+
+24: pass
+
+25: metric
+
+26: measures
+
+27: success
+
+28: rate
+
+29: generated
+
+30: considers
+
+31: worst
+
+32: performance
+
+33: fine
+
+34: tuning
+
+35: augmented
+
+36: data
+
+37: improve
+
+38: model
+
+39: future
+
+40: focus
+
+41: evaluation
+
+42: benchmarks
+
+
+
+对查询向量的计算：
+
+原始文本: How can we evaluate or test the robustness of code generation models?
+
+语义向量 (此处仅输出不为0的维度):
+
+  [0] = 0.447214(code)
+
+  [1] = 0.447214(generation)
+
+  [2] = 0.447214(models)
+
+  [10] = 0.447214(robustness)
+
+  [19] = 0.447214(test)
+
+结构向量:
+
+  [0] 平均词长: 1.000000
+
+  [1] 词长方差: 0.904762
+
+  [2] 有效词数: 0.857143
+
+  [3] 平均元音比例: 0.059722
+
+  [4] 标点密度: 0.002463
+
+  [5] 大写字母密度: 0.002463
+
+  [6] 数字密度: 0.000000
+
+
+
+结构向量的计算过程如下：
+
+平均单词长度 (4+10+6+10+4+8)/6 = 7
+
+单词长度方差 (4*4+10*10+6*6+10*10+4*4+8*8)/6-7*7=6.333333
+
+有效词数6
+
+平均元音比例(2/4+5/10+2/6+3/10+1/4+5/8)/6=0.418056
+
+标点符号密度1/58=0.017241
+
+大写字母密度1/58=0.017241
+
+数字密度0
+
+归一化后得到：1, 0.904762, 0.857143, 059722, 0.002463, 0.002463, 0
+
+
+
+检索输出结果向量计算：
+
+--- 结果 1 ---
+
+语句: Evaluating the robustness of code generation is important for reliability.
+
+混合相似度: 0.753923 (语义: 0.600000, 结构: 0.984808)
+
+语义向量:
+
+  [0] = 0.447214(code)
+
+  [1] = 0.447214(generation)
+
+  [9] = 0.447214(evaluating)
+
+  [10] = 0.447214(robustness)
+
+  [11] = 0.447214(reliability)
+
+结构向量 :
+
+  [0] 平均词长: 1.000000
+
+  [1] 词长方差: 0.711111
+
+  [2] 有效词数: 0.555556
+
+  [3] 平均元音比例: 0.050101
+
+  [4] 标点密度: 0.001709
+
+  [5] 大写字母密度: 0.001709
+
+  [6] 数字密度: 0.000000
+
+
+
+--- 结果 2 ---
+
+语句: Code generation models can translate natural language to source code.
+
+混合相似度:0.725697 (语义: 0.565685, 结构: 0.965713)
+
+语义向量 :
+
+  [0] = 0.632456(code)
+
+  [1] = 0.316228(generation)
+
+  [2] = 0.316228(models)
+
+  [3] = 0.316228(translate)
+
+  [4] = 0.316228(natural)
+
+  [5] = 0.316228(language)
+
+  [6] = 0.316228(source)
+
+结构向量:
+
+  [0] 平均词长: 0.843750
+
+  [1] 词长方差: 0.523438
+
+  [2] 有效词数: 1.000000
+
+  [3] 平均元音比例: 0.056176
+
+  [4] 标点密度: 0.002083
+
+  [5] 大写字母密度: 0.002083
+
+  [6] 数字密度: 0.000000
+
+
+
+--- 结果 3 ---
+
+语句: Perturbations can be applied to the input prompts to test robustness.
+
+混合相似度: 0.613935 (语义: 0.365148, 结构: 0.987115)
+
+语义向量:
+
+  [10] = 0.408248(robustness)
+
+  [15] = 0.408248(input)
+
+  [16] = 0.408248(perturbations)
+
+  [17] = 0.408248(applied)
+
+  [18] = 0.408248(prompts)
+
+  [19] = 0.408248(test)
+
+结构向量:
+
+  [0] 平均词长: 0.831325
+
+  [1] 词长方差: 1.000000
+
+  [2] 有效词数: 0.650602
+
+  [3] 平均元音比例: 0.034447
+
+  [4] 标点密度: 0.001838
+
+  [5] 大写字母密度: 0.001838
+
+  [6] 数字密度: 0.000000
+
+
+【评分标准】
+
+该题目要求实现面向智能问答的简单检索算法，数据规模较小，正确即得满分，提交程序名为retriever.c。
